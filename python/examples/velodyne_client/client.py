@@ -29,11 +29,30 @@ from bosdyn.client.frame_helpers import get_odom_tform_body
 from bosdyn.client.math_helpers import Quat, SE3Pose
 from bosdyn.client.robot_state import RobotStateClient
 
+import os
+
+import csv
+
 matplotlib.use('Qt5agg')
 LOGGER = logging.getLogger(__name__)
 TEXT_SIZE = 10
 SPOT_YELLOW = '#FBD403'
 
+
+
+
+# Function to save point cloud data to CSV
+def save_point_cloud_to_csv(data, frame_id, directory):
+
+    if not os.path.exists(directory):
+        os.makedirs(directory)
+
+    filename = f'{directory}/point_cloud_frame_{frame_id}.csv'
+    with open(filename, mode='w', newline='') as file:
+        writer = csv.writer(file)
+        writer.writerow(['X', 'Y', 'Z'])
+        for i in range(0, len(data), 3):
+            writer.writerow([data[i], data[i+1], data[i+2]])
 
 def _update_thread(async_task):
     while True:
@@ -107,7 +126,12 @@ def main():
 
     sdk = bosdyn.client.create_standard_sdk('VelodyneClient')
     robot = sdk.create_robot(options.hostname)
-    bosdyn.client.util.authenticate(robot)
+    USERNAME = 'admin'
+    PASSWORD = 'qddre3kqcmjh'
+
+    robot.authenticate(USERNAME, PASSWORD)
+
+    # bosdyn.client.util.authenticate(robot)
     robot.sync_with_directory()
 
     _point_cloud_client = robot.ensure_client('velodyne-point-cloud')
@@ -133,11 +157,19 @@ def main():
     # Plot the point cloud as an animation.
     ax = fig.add_subplot(111, projection='3d')
     aggregate_data = collections.deque(maxlen=5)
+
+    frame_counter = 0
     while True:
         if _point_cloud_task.proto[0].point_cloud:
             data = np.frombuffer(_point_cloud_task.proto[0].point_cloud.data, dtype=np.float32)
+            # print(data.shape)
             aggregate_data.append(data)
             plot_data = np.concatenate(aggregate_data)
+
+            save_point_cloud_to_csv(plot_data, frame_counter, '../../../PC_Data/data3')
+            frame_counter += 1
+
+
             ax.clear()
             ax.set_xlabel('X (m)')
             ax.set_ylabel('Y (m)')
@@ -151,10 +183,10 @@ def main():
                 odom_tform_butt = helper_se3.mult(body_tform_butt)
                 odom_tform_head = helper_se3.mult(body_tform_head)
                 ax.plot([odom_tform_butt.x], [odom_tform_butt.y], [odom_tform_butt.z], 'o',
-                        color=SPOT_YELLOW, markersize=7, label='robot_butt')
+                        color=SPOT_YELLOW, markersize=7, label='robot_rear')
                 ax.plot([odom_tform_head.x], [odom_tform_head.y], [odom_tform_head.z], 'o',
                         color=SPOT_YELLOW, markersize=7, label='robot_head')
-                ax.text(odom_tform_butt.x, odom_tform_butt.y, odom_tform_butt.z, 'Spot Butt',
+                ax.text(odom_tform_butt.x, odom_tform_butt.y, odom_tform_butt.z, 'Spot Rear',
                         size=TEXT_SIZE, zorder=1, color='k')
                 ax.text(odom_tform_head.x, odom_tform_head.y, odom_tform_head.z, 'Spot Head',
                         size=TEXT_SIZE, zorder=1, color='k')
@@ -163,7 +195,23 @@ def main():
                         zs=[odom_tform_butt.z, odom_tform_head.z], linewidth=6, color=SPOT_YELLOW)
 
             # Plot point cloud data
-            ax.plot(plot_data[0::3], plot_data[1::3], plot_data[2::3], '.')
+            distance_threshold = 4.0
+
+            # Calculate distances of each point
+            distances = np.sqrt(plot_data[0::3]**2 + plot_data[1::3]**2 + plot_data[2::3]**2)
+
+            # Filter points within the threshold
+            filtered_indices = distances < distance_threshold
+            filtered_data_x = plot_data[0::3][filtered_indices]
+            filtered_data_y = plot_data[1::3][filtered_indices]
+            filtered_data_z = plot_data[2::3][filtered_indices]
+
+            # Plot the filtered point cloud data
+            ax.plot(filtered_data_x, filtered_data_y, filtered_data_z, '.', markersize=1)
+            ax.set_xlim([-2, 2])
+            ax.set_ylim([-2, 2])
+            ax.set_zlim([-2, 2])
+            # ax.plot(plot_data[0::3], plot_data[1::3], plot_data[2::3], '.', markersize=1)
             set_axes_equal(ax)
             plt.draw()
             plt.pause(0.016)
